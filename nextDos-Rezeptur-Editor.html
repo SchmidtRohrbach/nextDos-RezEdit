@@ -205,13 +205,13 @@ a.lnk{color:var(--blue);cursor:pointer}
    Die Zeile wird beim Festlegen/Ändern des Passworts vom Editor selbst ersetzt. */
 /*KONFIG_SCHUTZ*/let KONFIG_SCHUTZ = {"v":1,"salt":"1BGaewJJOZXDjdvWtX10Bw==","iter":310000,"hash":"hfAYaUEbk5CsTnwooqStSUJ+cCO3UYOnbXxwcDj2bFs="};/*ENDE*/
 /* Version des Rezeptur-Editors. Bei jeder Änderung hochzählen und oben in AENDERUNGEN eintragen. */
-const EDITOR_VERSION = '1.2.2', EDITOR_STAND = '01.12.2026';
+const EDITOR_VERSION = '1.3.0', EDITOR_STAND = '01.12.2026';
 const AENDERUNGEN = [
-  ['1.2.2', '01.12.2026', [
-    'WSM-Waschprogramme ab nextDos V1.3.0 ohne Zeile WSM.RezepturWSML[n].ID: Neu und Kopieren schreiben sie nicht mehr (alle Listen gleich aufgebaut wie Liste 1)',
-    'Für nextDos vor V1.3.0 bleibt die ID-Zeile in den Listen 2 bis 4 erhalten bzw. wird ergänzt, weil die alte Software Dateien ohne sie nicht liest',
-    'Entscheidung nach Recipes.sProgrammVersion, im Zweifel mit ID. Die Meldung nach Neu/Kopieren nennt, ob mit oder ohne ID-Zeile geschrieben wurde',
-    'Dateien mit und ohne ID-Zeile werden weiter gelesen und angezeigt'
+  ['1.3.0', '01.12.2026', [
+    'Erste freigegebene Version, zusammen mit nextDos V1.3.0. Die Editor-Version folgt ab jetzt der nextDos-Version, für die er gebaut ist',
+    'Bearbeiten erst ab nextDos V1.3.0 (Recipes.sProgrammVersion in 1.Parameter und 1.Konfiguration). Ältere Stände nur lesen',
+    'Stammen die Dateien von einer neueren nextDos-Version als der Editor, nur lesen mit Hinweis „Editor älter als Anlage“',
+    'WSM-Waschprogramme ohne Zeile WSM.RezepturWSML[n].ID wie in nextDos V1.3.0 (alle Listen wie Liste 1): Neu und Kopieren schreiben sie nicht mehr. Dateien mit und ohne ID-Zeile werden gelesen'
   ]],
   ['1.2.1', '27.10.2026', [
     'Variablen von nextDos V1.2.4 zugeordnet: IOMappingBehaelterIN/OUT, LeckageDosschrank/-Extern/-WSM, ZVDruckluft, Druckluftspülung je WST-Linie, Verzögerung Leckage WSM, WSM-Namen, Doppelkacheln, RFID-Benutzer',
@@ -552,13 +552,11 @@ async function removeFile(f){
   S.files = S.files.filter(x => x!==f); return true;
 }
 const DROP = Symbol('Zeile weglassen');
-function newFileFrom(tpl, name, edits, vorne){
+function newFileFrom(tpl, name, edits){
   let lines = tpl.lines.map(l => l.key==null ? {raw:l.raw, key:null} : {raw:l.raw, key:l.key, orig:l.val, val:l.val, sfx:l.sfx||''});
   const weg = new Set();
   for(const l of lines) if(l.key!=null){ const nv = edits(l); if(nv===DROP) weg.add(l); else if(nv!=null){ l.val = l.orig = nv; } }
   lines = lines.filter(l => !weg.has(l));
-  // vorne: zusätzliche Zeilen am Dateianfang [[Schlüssel, Wert]], Zeilenende wie die Vorlage
-  if(vorne && vorne.length){ const sfx = (lines.find(l => l.key!=null)||{}).sfx||''; lines = vorne.map(([k,v]) => ({raw:k+';'+v+sfx, key:k, orig:v, val:v, sfx})).concat(lines); }
   const nf = makeFile(name, lines, {enc:tpl.enc, bom:tpl.bom, nl:tpl.nl, trailing:tpl.trailing, isNew:true});
   S.files.push(nf); return nf;
 }
@@ -608,10 +606,10 @@ function versionFromRecipes(){
   return {v:vals.join(' / '), quelle:hits.map(h => h.f+' ('+h.k+')').join(', '), unsicher:vals.length>1, rezeptur:true};
 }
 function currentVersion(){ return versionFromRecipes() || S.nxVersion; }
-const MIN_VERSION = [1,2,4];
+const MIN_VERSION = [1,3,0];
 function parseVer(v){ const m = /V?(\d+)\.(\d+)\.(\d+)/i.exec(v||''); return m ? [+m[1],+m[2],+m[3]] : null; }
 const verLess = (a, b) => { for(let i=0;i<3;i++){ if(a[i]!==b[i]) return a[i]<b[i]; } return false; };
-// Nur Dateien, die mit nextDos ab V1.2.4 gespeichert wurden, dürfen bearbeitet und zurückgespielt werden.
+// Nur Dateien, die mit nextDos ab V1.3.0 gespeichert wurden, dürfen bearbeitet und zurückgespielt werden (V1.2.4 war nur intern).
 function checkVersionGate(){
   const need = S.files.filter(f => f.kind==='param' || f.kind==='konfig');
   let reason = null;
@@ -621,14 +619,15 @@ function checkVersionGate(){
     const vals = [];
     for(const f of need){
       const l = f.lines.find(l => l.key!=null && isVersionKey(l.key));
-      if(!l){ reason = `In ${f.name} fehlt die Zeile ${VERSION_KEY}. Die Datei stammt von einer nextDos-Version vor V1.2.4.`; break; }
+      if(!l){ reason = `In ${f.name} fehlt die Zeile ${VERSION_KEY}. Die Datei stammt von einer nextDos-Version vor V1.3.0 oder wurde nach dem Update noch nicht neu gespeichert. An der SPS einmal Parameter und Konfiguration speichern.`; break; }
       if(!dispVal(l.orig).trim()){ reason = `In ${f.name} ist ${VERSION_KEY} leer. Die Datei wurde noch nicht von der SPS gespeichert (z. B. direkt aus der Vorlage). Erst einmal auf der SPS laden und speichern.`; break; }
       vals.push(dispVal(l.orig).trim());
     }
     if(!reason){
       const uniq = [...new Set(vals)];
       if(uniq.length>1) reason = 'Parameter und Konfiguration nennen unterschiedliche Versionen ('+uniq.join(' / ')+').';
-      else { const v = parseVer(uniq[0]); if(!v) reason = 'Die Versionsangabe „'+uniq[0]+'“ ist nicht lesbar.'; else if(verLess(v, MIN_VERSION)) reason = 'Die Dateien stammen von nextDos '+uniq[0]+'. Bearbeiten ist erst ab V'+MIN_VERSION.join('.')+' möglich.'; }
+      else { const v = parseVer(uniq[0]); if(!v) reason = 'Die Versionsangabe „'+uniq[0]+'“ ist nicht lesbar.'; else if(verLess(v, MIN_VERSION)) reason = 'Die Dateien stammen von nextDos '+uniq[0]+'. Bearbeiten ist erst ab V'+MIN_VERSION.join('.')+' möglich.';
+        else if(verLess(parseVer(EDITOR_VERSION), v)) reason = 'Editor älter als Anlage: Die Dateien stammen von nextDos '+uniq[0]+', dieser Editor (V'+EDITOR_VERSION+') kennt die Strukturen nur bis V'+EDITOR_VERSION+'. Bitte den Editor zur Anlagenversion verwenden.'; }
     }
   }
   S.readonly = !!reason; S.readonlyReason = reason;
@@ -1458,15 +1457,7 @@ function wpShift(op){
   else if(op==='down' && s<n){ const a = get(s); put(s, get(s+1)); put(s+1, a); S.wpSel = s+1; }
   recount(f); renderAll(true);
 }
-// WSM-Listen 2 bis 4 brauchen die Zeile ID nur bei nextDos vor V1.3.0 (ab V1.3.0 wie Liste 1 ohne ID).
-// Entscheidung nur nach der Versionszeile. Im Zweifel mit ID: V1.3.0 übergeht die Zeile, V1.2.4 braucht sie.
-// Die Versionszeile ist erst nach dem nächsten „Parameter speichern“ an der SPS aktuell, bis dahin wird mit ID geschrieben.
-const WSM_OHNE_ID_AB = [1,3,0];
-function wsmMitId(liste){
-  if(liste<=1) return false;
-  const cv = currentVersion(), v = cv && !cv.unsicher ? parseVer(cv.v) : null;
-  return v ? verLess(v, WSM_OHNE_ID_AB) : true;
-}
+// nextDos ab V1.3.0: WSM-Waschprogramme aller Listen ohne Zeile ID (wie Liste 1). Bearbeiten gibt es erst ab V1.3.0.
 async function wpNew(copy){
   if(S.readonly){ toast('Schreibgeschützt: '+S.readonlyReason, true); return; }
   const typ = S.page==='wstwp' ? 'WST' : 'WSM', liste = +S.tab.slice(1);
@@ -1477,27 +1468,25 @@ async function wpNew(copy){
   const r = await askNrName(copy ? 'Programm kopieren' : 'Neues Waschprogramm', nr, copy ? wpInfo(src).name+' Kopie' : 'Programm '+nr, fileOf, n => used.has(n), typ==='WST' ? 99 : 999); if(!r) return;
   const nrStr = String(r.nr).padStart(width,'0'), newP = typ==='WST' ? `WST.RezepturWST[${liste}]` : `WSM.RezepturWSML[${liste}]`; let nf;
   if(src){
-    const oldP = wpPrefix(src), mitId = typ==='WSM' && wsmMitId(liste);
-    const hatId = src.lines.some(l => l.key!=null && l.key.startsWith(oldP+'.') && lastBase(l.key)==='ID');
+    const oldP = wpPrefix(src);
     nf = newFileFrom(src, fileOf(r.nr), l => {
       if(oldP!==newP && l.key.startsWith(oldP+'.')) l.key = newP + l.key.slice(oldP.length);
       const b = lastBase(l.key);
-      if(b==='ID' && typ==='WSM' && !mitId) return DROP;
+      if(b==='ID' && typ==='WSM') return DROP;
       if(b==='ID') return vtype(l)==='str' ? strWrap(l.orig[0], nrStr) : String(r.nr);
       if(b==='Name' && vtype(l)==='str') return strWrap(l.orig[0], r.name);
       if(!copy && /\.(Mode|Line|SourceValve|Quantity|Delay)\[/.test(l.key)) return '0';
       if(!copy && b==='Category') return '1';
       return null;
-    }, mitId && !hatId ? [[newP+'.ID', `'${nrStr}'`]] : null);
+    });
   } else {
-    const rows = typ==='WSM' && wsmMitId(liste) ? [[newP+'.ID', `'${nrStr}'`]] : [];
+    const rows = [];
     rows.push([newP+'.Name', `"${r.name.replace(/"/g,'$"')}"`], [newP+'.Category','1']);
     const cs = typ==='WST' ? ['Line','SourceValve','Quantity','Delay'] : ['Mode','SourceValve','Quantity'], n = typ==='WST' ? 16 : NUM_REZPOS;
     for(const c of cs) for(let k=1;k<=n;k++) rows.push([`${newP}.${c}[${k}]`,'0']);
     nf = newFileRaw(fileOf(r.nr), rows);
   }
-  const idHinweis = typ!=='WSM' ? '' : nf.lines.some(l => l.key!=null && lastBase(l.key)==='ID') ? ' Mit ID-Zeile (nextDos vor V1.3.0).' : liste>1 ? ' Ohne ID-Zeile (nextDos ab V1.3.0).' : '';
-  S.wpFile = nf.name; S.wpSel = 1; renderAll(); toast(nf.name+' angelegt.'+idHinweis+' Mit „Alle speichern“ schreiben.');
+  S.wpFile = nf.name; S.wpSel = 1; renderAll(); toast(nf.name+' angelegt. Mit „Alle speichern“ schreiben.');
 }
 async function recNew(kind){
   if(S.readonly){ toast('Schreibgeschützt: '+S.readonlyReason, true); return; }
@@ -1521,7 +1510,7 @@ $('#verLink').onclick = () => {
   const src = S.tgz ? 'Sicherung „'+esc(S.tgz.name)+'“' : S.dir ? 'Ordner „'+esc(S.dir.name)+'“' : S.files.length ? 'einzelne Dateien' : 'noch nichts geöffnet';
   const cv = currentVersion();
   const nv = cv ? `<b>${esc(cv.v)}</b>${cv.unsicher?(cv.rezeptur?' <span style="color:var(--badb)">Parameter und Konfiguration nennen unterschiedliche Versionen</span>':' (nicht eindeutig)'):''}<br><span class="note">aus ${esc(cv.quelle)}${cv.rezeptur?'':'. Bei Ständen vor V1.2 nicht verlässlich.'}</span>`
-    : '<span class="na">nicht erkannt</span><br><span class="note">Ab nextDos V1.2.4 steht die Version in den Rezepturdateien. Bei älteren Ständen wird sie aus der Applikation gelesen, wenn eine Sicherung (.tgz) oder der Ordner PlcLogic geöffnet wird.</span>';
+    : '<span class="na">nicht erkannt</span><br><span class="note">Ab nextDos V1.3.0 steht die Version in den Rezepturdateien. Bei älteren Ständen wird sie aus der Applikation gelesen, wenn eine Sicherung (.tgz) oder der Ordner PlcLogic geöffnet wird.</span>';
   $('#infoBody').innerHTML = `<div class="form"><div class="lb">Editor-Version</div><div><b>V${EDITOR_VERSION}</b> · Stand ${EDITOR_STAND}</div>
     <div class="lb">Geöffnet</div><div>${src}</div><div class="lb">nextDos-Version</div><div>${nv}</div></div>
     <h4>Änderungen</h4>` + AENDERUNGEN.map(([v,d,l]) => `<div><b>V${v}</b> · ${d}<ul>${l.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`).join('') +
