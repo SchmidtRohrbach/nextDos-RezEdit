@@ -210,6 +210,7 @@ const AENDERUNGEN = [
   ['1.2.2', '01.12.2026', [
     'WSM-Waschprogramme ab nextDos V1.3.0 ohne Zeile WSM.RezepturWSML[n].ID: Neu und Kopieren schreiben sie nicht mehr (alle Listen gleich aufgebaut wie Liste 1)',
     'Für nextDos vor V1.3.0 bleibt die ID-Zeile in den Listen 2 bis 4 erhalten bzw. wird ergänzt, weil die alte Software Dateien ohne sie nicht liest',
+    'Entscheidung nach Recipes.sProgrammVersion, im Zweifel mit ID. Die Meldung nach Neu/Kopieren nennt, ob mit oder ohne ID-Zeile geschrieben wurde',
     'Dateien mit und ohne ID-Zeile werden weiter gelesen und angezeigt'
   ]],
   ['1.2.1', '27.10.2026', [
@@ -1458,12 +1459,11 @@ function wpShift(op){
   recount(f); renderAll(true);
 }
 // WSM-Listen 2 bis 4 brauchen die Zeile ID nur bei nextDos vor V1.3.0 (ab V1.3.0 wie Liste 1 ohne ID).
-// Die Versionszeile in 1.Parameter/1.Konfiguration ist erst nach dem nächsten Speichern der Parameter aktuell.
-// Liegt in Liste 2 bis 4 schon eine Datei ohne ID, hat sie eine SPS ab V1.3.0 geschrieben.
+// Entscheidung nur nach der Versionszeile. Im Zweifel mit ID: V1.3.0 übergeht die Zeile, V1.2.4 braucht sie.
+// Die Versionszeile ist erst nach dem nächsten „Parameter speichern“ an der SPS aktuell, bis dahin wird mit ID geschrieben.
 const WSM_OHNE_ID_AB = [1,3,0];
 function wsmMitId(liste){
   if(liste<=1) return false;
-  if(S.files.some(f => f.kind==='wp' && f.typ==='WSM' && f.L>1 && !wpInfo(f).g('ID'))) return false;
   const cv = currentVersion(), v = cv && !cv.unsicher ? parseVer(cv.v) : null;
   return v ? verLess(v, WSM_OHNE_ID_AB) : true;
 }
@@ -1496,7 +1496,8 @@ async function wpNew(copy){
     for(const c of cs) for(let k=1;k<=n;k++) rows.push([`${newP}.${c}[${k}]`,'0']);
     nf = newFileRaw(fileOf(r.nr), rows);
   }
-  S.wpFile = nf.name; S.wpSel = 1; renderAll(); toast(nf.name+' angelegt. Mit „Alle speichern“ schreiben.');
+  const idHinweis = typ!=='WSM' ? '' : nf.lines.some(l => l.key!=null && lastBase(l.key)==='ID') ? ' Mit ID-Zeile (nextDos vor V1.3.0).' : liste>1 ? ' Ohne ID-Zeile (nextDos ab V1.3.0).' : '';
+  S.wpFile = nf.name; S.wpSel = 1; renderAll(); toast(nf.name+' angelegt.'+idHinweis+' Mit „Alle speichern“ schreiben.');
 }
 async function recNew(kind){
   if(S.readonly){ toast('Schreibgeschützt: '+S.readonlyReason, true); return; }
