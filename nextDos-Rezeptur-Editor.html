@@ -205,8 +205,13 @@ a.lnk{color:var(--blue);cursor:pointer}
    Die Zeile wird beim Festlegen/Ändern des Passworts vom Editor selbst ersetzt. */
 /*KONFIG_SCHUTZ*/let KONFIG_SCHUTZ = {"v":1,"salt":"1BGaewJJOZXDjdvWtX10Bw==","iter":310000,"hash":"hfAYaUEbk5CsTnwooqStSUJ+cCO3UYOnbXxwcDj2bFs="};/*ENDE*/
 /* Version des Rezeptur-Editors. Bei jeder Änderung hochzählen und oben in AENDERUNGEN eintragen. */
-const EDITOR_VERSION = '1.2.1', EDITOR_STAND = '27.10.2026';
+const EDITOR_VERSION = '1.2.2', EDITOR_STAND = '01.12.2026';
 const AENDERUNGEN = [
+  ['1.2.2', '01.12.2026', [
+    'WSM-Waschprogramme ab nextDos V1.3.0 ohne Zeile WSM.RezepturWSML[n].ID: Neu und Kopieren schreiben sie nicht mehr (alle Listen gleich aufgebaut wie Liste 1)',
+    'Für nextDos vor V1.3.0 bleibt die ID-Zeile in den Listen 2 bis 4 erhalten bzw. wird ergänzt, weil die alte Software Dateien ohne sie nicht liest',
+    'Dateien mit und ohne ID-Zeile werden weiter gelesen und angezeigt'
+  ]],
   ['1.2.1', '27.10.2026', [
     'Variablen von nextDos V1.2.4 zugeordnet: IOMappingBehaelterIN/OUT, LeckageDosschrank/-Extern/-WSM, ZVDruckluft, Druckluftspülung je WST-Linie, Verzögerung Leckage WSM, WSM-Namen, Doppelkacheln, RFID-Benutzer',
     'Konfig.xKonfigGeladen wird unter Maschinendaten angezeigt und ist nicht änderbar'
@@ -545,9 +550,14 @@ async function removeFile(f){
   } else if(!f.isNew) toast(f.name+' aus der Liste entfernt. Die Datei bitte selbst im Ordner löschen.');
   S.files = S.files.filter(x => x!==f); return true;
 }
-function newFileFrom(tpl, name, edits){
-  const lines = tpl.lines.map(l => l.key==null ? {raw:l.raw, key:null} : {raw:l.raw, key:l.key, orig:l.val, val:l.val, sfx:l.sfx||''});
-  for(const l of lines) if(l.key!=null){ const nv = edits(l); if(nv!=null){ l.val = l.orig = nv; } }
+const DROP = Symbol('Zeile weglassen');
+function newFileFrom(tpl, name, edits, vorne){
+  let lines = tpl.lines.map(l => l.key==null ? {raw:l.raw, key:null} : {raw:l.raw, key:l.key, orig:l.val, val:l.val, sfx:l.sfx||''});
+  const weg = new Set();
+  for(const l of lines) if(l.key!=null){ const nv = edits(l); if(nv===DROP) weg.add(l); else if(nv!=null){ l.val = l.orig = nv; } }
+  lines = lines.filter(l => !weg.has(l));
+  // vorne: zusätzliche Zeilen am Dateianfang [[Schlüssel, Wert]], Zeilenende wie die Vorlage
+  if(vorne && vorne.length){ const sfx = (lines.find(l => l.key!=null)||{}).sfx||''; lines = vorne.map(([k,v]) => ({raw:k+';'+v+sfx, key:k, orig:v, val:v, sfx})).concat(lines); }
   const nf = makeFile(name, lines, {enc:tpl.enc, bom:tpl.bom, nl:tpl.nl, trailing:tpl.trailing, isNew:true});
   S.files.push(nf); return nf;
 }
@@ -1447,6 +1457,16 @@ function wpShift(op){
   else if(op==='down' && s<n){ const a = get(s); put(s, get(s+1)); put(s+1, a); S.wpSel = s+1; }
   recount(f); renderAll(true);
 }
+// WSM-Listen 2 bis 4 brauchen die Zeile ID nur bei nextDos vor V1.3.0 (ab V1.3.0 wie Liste 1 ohne ID).
+// Die Versionszeile in 1.Parameter/1.Konfiguration ist erst nach dem nächsten Speichern der Parameter aktuell.
+// Liegt in Liste 2 bis 4 schon eine Datei ohne ID, hat sie eine SPS ab V1.3.0 geschrieben.
+const WSM_OHNE_ID_AB = [1,3,0];
+function wsmMitId(liste){
+  if(liste<=1) return false;
+  if(S.files.some(f => f.kind==='wp' && f.typ==='WSM' && f.L>1 && !wpInfo(f).g('ID'))) return false;
+  const cv = currentVersion(), v = cv && !cv.unsicher ? parseVer(cv.v) : null;
+  return v ? verLess(v, WSM_OHNE_ID_AB) : true;
+}
 async function wpNew(copy){
   if(S.readonly){ toast('Schreibgeschützt: '+S.readonlyReason, true); return; }
   const typ = S.page==='wstwp' ? 'WST' : 'WSM', liste = +S.tab.slice(1);
@@ -1457,18 +1477,20 @@ async function wpNew(copy){
   const r = await askNrName(copy ? 'Programm kopieren' : 'Neues Waschprogramm', nr, copy ? wpInfo(src).name+' Kopie' : 'Programm '+nr, fileOf, n => used.has(n), typ==='WST' ? 99 : 999); if(!r) return;
   const nrStr = String(r.nr).padStart(width,'0'), newP = typ==='WST' ? `WST.RezepturWST[${liste}]` : `WSM.RezepturWSML[${liste}]`; let nf;
   if(src){
-    const oldP = wpPrefix(src);
+    const oldP = wpPrefix(src), mitId = typ==='WSM' && wsmMitId(liste);
+    const hatId = src.lines.some(l => l.key!=null && l.key.startsWith(oldP+'.') && lastBase(l.key)==='ID');
     nf = newFileFrom(src, fileOf(r.nr), l => {
       if(oldP!==newP && l.key.startsWith(oldP+'.')) l.key = newP + l.key.slice(oldP.length);
       const b = lastBase(l.key);
+      if(b==='ID' && typ==='WSM' && !mitId) return DROP;
       if(b==='ID') return vtype(l)==='str' ? strWrap(l.orig[0], nrStr) : String(r.nr);
       if(b==='Name' && vtype(l)==='str') return strWrap(l.orig[0], r.name);
       if(!copy && /\.(Mode|Line|SourceValve|Quantity|Delay)\[/.test(l.key)) return '0';
       if(!copy && b==='Category') return '1';
       return null;
-    });
+    }, mitId && !hatId ? [[newP+'.ID', `'${nrStr}'`]] : null);
   } else {
-    const rows = typ==='WSM' ? [[newP+'.ID', `'${nrStr}'`]] : [];
+    const rows = typ==='WSM' && wsmMitId(liste) ? [[newP+'.ID', `'${nrStr}'`]] : [];
     rows.push([newP+'.Name', `"${r.name.replace(/"/g,'$"')}"`], [newP+'.Category','1']);
     const cs = typ==='WST' ? ['Line','SourceValve','Quantity','Delay'] : ['Mode','SourceValve','Quantity'], n = typ==='WST' ? 16 : NUM_REZPOS;
     for(const c of cs) for(let k=1;k<=n;k++) rows.push([`${newP}.${c}[${k}]`,'0']);
